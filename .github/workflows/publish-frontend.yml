@@ -1,0 +1,56 @@
+name: Publish compiled UGN frontend
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_sha:
+        description: Verified commit from the compiled gh-pages branch
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: ugn-discord-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Validate the selected artifact revision
+        env:
+          ARTIFACT_SHA: ${{ inputs.artifact_sha }}
+        run: '[[ "$ARTIFACT_SHA" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.artifact_sha }}
+          path: compiled
+          persist-credentials: false
+      - name: Copy only approved tracked frontend files
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd compiled
+          while IFS= read -r -d '' file; do
+            test -f "$file" && test ! -L "$file"
+            case "$file" in
+              index.html|404.html|icon.svg|manifest.webmanifest|runtime-config.json|.nojekyll|assets/*.js|assets/*.css|assets/*.svg|assets/*.png|assets/*.webp|assets/*.woff|assets/*.woff2) ;;
+              *) echo 'Unapproved file in frontend artifact.' >&2; exit 1 ;;
+            esac
+          done < <(git ls-files -z)
+          mkdir ../_site
+          git ls-files -z | tar --null -T - -cf - | tar -xf - -C ../_site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+      - name: Deploy the verified frontend
+        id: deployment
+        uses: actions/deploy-pages@v4
